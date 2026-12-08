@@ -19,6 +19,31 @@ def get_item(item_id: int) -> dict[str, Any] | None:
     return dict(r) if r else None
 
 
+def get_detail(item_id: int) -> dict[str, Any]:
+    """出模详情：冷却行 + 审计旁路（含拒测未稳原因）+ 关联影子票。"""
+    from services.policy import is_cool_stable
+    item = get_item(item_id)
+    if not item:
+        raise ValueError("记录不存在")
+    with connect() as conn:
+        audits = conn.execute(
+            "SELECT * FROM audit_log WHERE table_name='demold_cool' AND row_id=? ORDER BY id DESC",
+            (item_id,),
+        ).fetchall()
+        shadows = conn.execute(
+            "SELECT * FROM shadow_uniformity WHERE cool_no=? ORDER BY id DESC",
+            (str(item.get("cool_no") or ""),),
+        ).fetchall()
+    stable = is_cool_stable(str(item.get("status")))
+    return {
+        "item": item,
+        "stable": stable,
+        "unstable_reason": "" if stable else f"{item.get('cool_no')} 处于 {item.get('status')}，冷却未稳",
+        "audits": [dict(a) for a in audits],
+        "shadows": [dict(s) for s in shadows],
+    }
+
+
 def create_item(payload: dict[str, Any], actor: str) -> dict[str, Any]:
     data = dict(payload or {})
     data.setdefault("status", '降温中')

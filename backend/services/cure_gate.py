@@ -5,6 +5,56 @@ from typing import Any
 from db import connect
 
 
+def reconcile() -> dict[str, Any]:
+    """冷却稳态 × 均匀主边 跨表双写联查（账实对账）。
+
+    checks 全 0 为账实相符；info 为参考计数（含历史无主边台账行）。
+    """
+    from services.policy import COOL_STABLE_STATUSES
+    stable = tuple(sorted(COOL_STABLE_STATUSES))
+    ph = ",".join("?" for _ in stable)
+    with connect() as conn:
+        def cnt(sql: str, args: tuple = ()) -> int:
+            return int(conn.execute(sql, args).fetchone()["c"])
+        edge_unstable = cnt(
+            f"SELECT COUNT(*) AS c FROM uniformity_edge e JOIN demold_cool c ON c.cool_no=e.cool_no"
+            f" WHERE c.status NOT IN ({ph})", stable)
+        dangling_edge = cnt(
+            "SELECT COUNT(*) AS c FROM uniformity_edge e"
+            " LEFT JOIN uniformity_check u ON u.uni_no=e.uni_no"
+            " LEFT JOIN demold_cool c ON c.cool_no=e.cool_no"
+            " WHERE u.id IS NULL OR c.id IS NULL")
+        unstable_in_read_set = cnt(
+            f"SELECT COUNT(*) AS c FROM uniformity_check u"
+            f" JOIN uniformity_edge e ON e.uni_no=u.uni_no"
+            f" JOIN demold_cool c ON c.cool_no=e.cool_no"
+            f" WHERE c.status NOT IN ({ph})", stable)
+        pending_with_official = cnt(
+            "SELECT COUNT(*) AS c FROM shadow_uniformity s JOIN uniformity_edge e"
+            " ON e.cool_no=s.cool_no WHERE s.track='intent' AND s.status='待升正'")
+        info = {
+            "official_without_edge": cnt(
+                "SELECT COUNT(*) AS c FROM uniformity_check u"
+                " LEFT JOIN uniformity_edge e ON e.uni_no=u.uni_no WHERE e.id IS NULL"),
+            "shadow_pending": cnt(
+                "SELECT COUNT(*) AS c FROM shadow_uniformity WHERE track='intent' AND status='待升正'"),
+            "shadow_archive": cnt(
+                "SELECT COUNT(*) AS c FROM shadow_uniformity WHERE track='archive'"),
+        }
+    checks = {
+        "edge_bound_unstable_cool": edge_unstable,
+        "dangling_edge": dangling_edge,
+        "unstable_in_official_read_set": unstable_in_read_set,
+        "pending_shadow_with_official_edge": pending_with_official,
+    }
+    return {
+        "title": "冷却稳态×均匀主边 账实对账",
+        "checks": checks,
+        "info": info,
+        "ok": all(v == 0 for v in checks.values()),
+    }
+
+
 def snapshot(ref: str = "") -> dict[str, Any]:
     with connect() as conn:
         packs = {
@@ -26,6 +76,9 @@ def snapshot(ref: str = "") -> dict[str, Any]:
             "ok": ok,
             "detail": ("已有记录" if ok else "尚无记录") + (f" · 引用={ref}" if ref else ""),
         })
+    rec = reconcile()
+    for key, val in rec["checks"].items():
+        checks.append({"title": f"对账:{key}", "ok": val == 0, "detail": f"差异计数={val}"})
     from services.rules import rules_bundle
     return {
         "ref": ref,

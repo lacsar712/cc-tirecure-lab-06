@@ -19,6 +19,32 @@ def get_item(item_id: int) -> dict[str, Any] | None:
     return dict(r) if r else None
 
 
+def candidates(limit: int = 200) -> dict[str, Any]:
+    """动平衡候补列：正式读集合 = 正式均匀主行 ⋈ 挂靠边 ⋈ 出模冷却。
+
+    对账灯按冷却实时稳态点亮：未稳冷却永不得进正式读集合（禁假绿）。
+    """
+    from services.policy import is_cool_stable
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT u.id AS uni_id, u.uni_no, u.batch_no, u.rfv, u.status AS uni_status,"
+            " e.cool_no AS cool_no, e.edge_state AS edge_state, c.status AS cool_status"
+            " FROM uniformity_check u"
+            " JOIN uniformity_edge e ON e.uni_no = u.uni_no"
+            " JOIN demold_cool c ON c.cool_no = e.cool_no"
+            " ORDER BY u.id DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+    out = []
+    for r in rows:
+        d = dict(r)
+        stable = is_cool_stable(str(d.get("cool_status")))
+        d["recheckable"] = stable
+        d["light"] = "绿" if stable else "红"
+        out.append(d)
+    return {"title": "动平衡候补列", "candidates": out}
+
+
 def create_item(payload: dict[str, Any], actor: str) -> dict[str, Any]:
     data = dict(payload or {})
     data.setdefault("status", '未测')

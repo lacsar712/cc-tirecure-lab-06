@@ -33,6 +33,18 @@ def create_item(payload: dict[str, Any], actor: str) -> dict[str, Any]:
     if data.get("status") in (None, ""):
         raise ValueError("status不能为空")
     data["sign_grade"] = float(data["sign_grade"])
+    # 签发席不预挂：批须已在正式读集合（正式均匀主行 ⋈ 边 ⋈ 已稳冷却）。
+    from services.policy import is_cool_stable
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT c.status AS cool_status FROM uniformity_check u"
+            " JOIN uniformity_edge e ON e.uni_no = u.uni_no"
+            " JOIN demold_cool c ON c.cool_no = e.cool_no"
+            " WHERE u.batch_no=?",
+            (str(data.get("batch_no") or ""),),
+        ).fetchall()
+    if not any(is_cool_stable(str(r["cool_status"])) for r in rows):
+        raise ValueError(f"签发席不预挂：批 {data.get('batch_no')} 未在正式读集合（冷却未稳或无正式均匀挂靠）")
     data["created_at"] = now_iso()
     data["updated_at"] = now_iso()
     data["actor"] = actor or data.get("actor") or "system"

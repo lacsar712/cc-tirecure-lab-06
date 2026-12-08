@@ -18,7 +18,7 @@ def rule_greens_entry(row: dict[str, Any] | None = None) -> dict[str, Any]:
         "table": 'green_tire',
         "status": status,
         "default_status": '草稿',
-        "hint": f"{title}当前态={{status}}；主链={{CHAIN}}",
+        "hint": f"生胎入模当前态={status}；主链={CHAIN}",
     }
 
 def rule_greens_blockers(row: dict[str, Any] | None = None) -> list[str]:
@@ -42,7 +42,7 @@ def rule_batches_entry(row: dict[str, Any] | None = None) -> dict[str, Any]:
         "table": 'cure_batch',
         "status": status,
         "default_status": '试硫',
-        "hint": f"{title}当前态={{status}}；主链={{CHAIN}}",
+        "hint": f"硫化批当前态={status}；主链={CHAIN}",
     }
 
 def rule_batches_blockers(row: dict[str, Any] | None = None) -> list[str]:
@@ -66,7 +66,7 @@ def rule_curves_entry(row: dict[str, Any] | None = None) -> dict[str, Any]:
         "table": 'press_curve',
         "status": status,
         "default_status": '待开',
-        "hint": f"{title}当前态={{status}}；主链={{CHAIN}}",
+        "hint": f"温压曲线当前态={status}；主链={CHAIN}",
     }
 
 def rule_curves_blockers(row: dict[str, Any] | None = None) -> list[str]:
@@ -90,7 +90,7 @@ def rule_rheos_entry(row: dict[str, Any] | None = None) -> dict[str, Any]:
         "table": 'rheometer_point',
         "status": status,
         "default_status": '未记',
-        "hint": f"{title}当前态={{status}}；主链={{CHAIN}}",
+        "hint": f"硫变仪读点当前态={status}；主链={CHAIN}",
     }
 
 def rule_rheos_blockers(row: dict[str, Any] | None = None) -> list[str]:
@@ -114,13 +114,15 @@ def rule_cools_entry(row: dict[str, Any] | None = None) -> dict[str, Any]:
         "table": 'demold_cool',
         "status": status,
         "default_status": '降温中',
-        "hint": f"{title}当前态={{status}}；主链={{CHAIN}}",
+        "hint": f"出模冷却当前态={status}；主链={CHAIN}",
     }
 
 def rule_cools_blockers(row: dict[str, Any] | None = None) -> list[str]:
     """出模冷却阻断文案（基线占位，出题时钉死真门闩）。"""
     info = rule_cools_entry(row)
     out = []
+    if info["status"] in {"降温中"}:
+        out.append("出模冷却未稳：均匀写口关闭，测意图只进审计旁路影子票")
     if info["status"] in {"草稿", "试硫", "试排", "试压", "试灰", "试酸"}:
         out.append("出模冷却仍为试/草稿档，下游正式写口应拒")
     if info["status"] in {"失败"}:
@@ -138,13 +140,13 @@ def rule_unifys_entry(row: dict[str, Any] | None = None) -> dict[str, Any]:
         "table": 'uniformity_check',
         "status": status,
         "default_status": '待测',
-        "hint": f"{title}当前态={{status}}；主链={{CHAIN}}",
+        "hint": f"均匀性测当前态={status}；主链={CHAIN}",
     }
 
 def rule_unifys_blockers(row: dict[str, Any] | None = None) -> list[str]:
     """均匀性测阻断文案（基线占位，出题时钉死真门闩）。"""
     info = rule_unifys_entry(row)
-    out = []
+    out = ["冷却未稳不得开均匀写口：正式主行与冷却挂靠边同事务双写，未稳测意图沉旁路影子票"]
     if info["status"] in {"草稿", "试硫", "试排", "试压", "试灰", "试酸"}:
         out.append("均匀性测仍为试/草稿档，下游正式写口应拒")
     if info["status"] in {"失败"}:
@@ -162,7 +164,7 @@ def rule_balances_entry(row: dict[str, Any] | None = None) -> dict[str, Any]:
         "table": 'balance_recheck',
         "status": status,
         "default_status": '未测',
-        "hint": f"{title}当前态={{status}}；主链={{CHAIN}}",
+        "hint": f"动平衡复检当前态={status}；主链={CHAIN}",
     }
 
 def rule_balances_blockers(row: dict[str, Any] | None = None) -> list[str]:
@@ -186,7 +188,7 @@ def rule_certs_entry(row: dict[str, Any] | None = None) -> dict[str, Any]:
         "table": 'cure_cert',
         "status": status,
         "default_status": '草稿',
-        "hint": f"{title}当前态={{status}}；主链={{CHAIN}}",
+        "hint": f"出厂硫化签当前态={status}；主链={CHAIN}",
     }
 
 def rule_certs_blockers(row: dict[str, Any] | None = None) -> list[str]:

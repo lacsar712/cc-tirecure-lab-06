@@ -129,6 +129,56 @@ def handle(method: str, path: str, body: dict | None, cookies: dict, headers: di
             return json_bytes({"error": "未登录"}, 401) + (None, None, None)
         return json_bytes(gate.board()) + (None, None, None)
 
+    from services import unifys_svc as _uni_svc
+    if method == "GET" and path == "/api/unifys/shadows":
+        try:
+            require_login(req)
+        except PermissionError:
+            return json_bytes({"error": "未登录"}, 401) + (None, None, None)
+        return json_bytes({"items": _uni_svc.list_shadows(req.query.get("batch_no") or "")}) + (None, None, None)
+    if method == "POST" and path.startswith("/api/unifys/shadows/") and path.endswith("/promote"):
+        try:
+            u = require_write(req)
+        except PermissionError as e:
+            return json_bytes({"error": str(e)}, 403) + (None, None, None)
+        try:
+            shadow_id = int(path.strip("/").split("/")[3])
+        except Exception:
+            return json_bytes({"error": "bad id"}, 400) + (None, None, None)
+        try:
+            item = _uni_svc.promote_shadow(shadow_id, u["username"])
+        except ValueError as e:
+            return json_bytes({"error": str(e)}, 400) + (None, None, None)
+        return json_bytes({"item": item}) + (None, None, None)
+    if method == "GET" and path == "/api/balances/candidates":
+        try:
+            require_login(req)
+        except PermissionError:
+            return json_bytes({"error": "未登录"}, 401) + (None, None, None)
+        from services import balances_svc as _bal_svc
+        return json_bytes(_bal_svc.candidates()) + (None, None, None)
+    if method == "GET" and path == "/api/gate/reconcile":
+        try:
+            require_login(req)
+        except PermissionError:
+            return json_bytes({"error": "未登录"}, 401) + (None, None, None)
+        return json_bytes(gate.reconcile()) + (None, None, None)
+    if method == "GET" and path.startswith("/api/cools/") and path.endswith("/detail"):
+        try:
+            require_login(req)
+        except PermissionError:
+            return json_bytes({"error": "未登录"}, 401) + (None, None, None)
+        from services import cools_svc as _cool_svc
+        try:
+            cool_id = int(path.strip("/").split("/")[2])
+        except Exception:
+            return json_bytes({"error": "bad id"}, 400) + (None, None, None)
+        try:
+            detail = _cool_svc.get_detail(cool_id)
+        except ValueError as e:
+            return json_bytes({"error": str(e)}, 400) + (None, None, None)
+        return json_bytes(detail) + (None, None, None)
+
     from services import API_MAP
     for slug, modname in API_MAP.items():
         base = f"/api/{slug}"

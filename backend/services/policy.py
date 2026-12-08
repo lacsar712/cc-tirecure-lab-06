@@ -13,6 +13,14 @@ ALLOWED = {
 }
 
 
+# 出模冷却稳态集合：只有进入这些状态，均匀写口才允许开正式写口。
+COOL_STABLE_STATUSES = frozenset({'已完成', '正式'})
+
+
+def is_cool_stable(status: str) -> bool:
+    return str(status or "") in COOL_STABLE_STATUSES
+
+
 def validate_status(table: str, status: str) -> None:
     allowed = ALLOWED.get(table)
     if allowed is None:
@@ -31,5 +39,6 @@ def policy_bundle() -> dict:
         "title": '轮胎硫化台',
         "chain": '生胎入模 → 硫化批 → 温压曲线 → 硫变仪读点 → 出模冷却 → 均匀性测 → 动平衡复检 → 出厂硫化签',
         "forbid": 'F0累计/装罐/铅封/窑火硬度/试块破型/游丝等时/层压抽真空/鞣制灰碱',
+        "cool_stable_statuses": sorted(COOL_STABLE_STATUSES),
         "tables": list(ALLOWED.keys()),
     }

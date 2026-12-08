@@ -1,10 +1,18 @@
 # -*- coding: utf-8 -*-
-"""轮胎硫化台 · 均匀性测（F0累计/装罐/铅封/窑火硬度/试块破型/游丝等时/层压抽真空/鞣制灰碱 禁同骨）。"""
+"""轮胎硫化台 · 均匀性测（F0累计/装罐/铅封/窑火硬度/试块破型/游丝等时/层压抽真空/鞣制灰碱 禁同骨）。
+
+门闩：冷却未稳不得开均匀写口。
+  - 已稳：正式主行 + 冷却挂靠边，同事务双写，同冷却只一路（唯一边约束兜底）。
+  - 未稳：同事务拒写主行与边；测意图进审计旁路账册，双写两轨影子票
+          （intent 待升正轨 + archive 只读归档轨），正式台账与下游挂靠零改。
+"""
 from __future__ import annotations
 
+import sqlite3
 from typing import Any
 
 from db import audit, connect, now_iso
+from services.policy import is_cool_stable
 
 
 def list_items(limit: int = 200) -> list[dict[str, Any]]:
@@ -17,6 +25,47 @@ def get_item(item_id: int) -> dict[str, Any] | None:
     with connect() as conn:
         r = conn.execute("SELECT * FROM uniformity_check WHERE id=?", (item_id,)).fetchone()
     return dict(r) if r else None
+
+
+def _resolve_cooling(data: dict[str, Any]) -> dict[str, Any] | None:
+    """按显式 cool_no 或批号最新一行定位本测所依托的出模冷却。"""
+    cool_no = str(data.get("cool_no") or "").strip()
+    with connect() as conn:
+        if cool_no:
+            r = conn.execute(
+                "SELECT * FROM demold_cool WHERE cool_no=? ORDER BY id DESC LIMIT 1", (cool_no,)
+            ).fetchone()
+        else:
+            r = conn.execute(
+                "SELECT * FROM demold_cool WHERE batch_no=? ORDER BY id DESC LIMIT 1",
+                (str(data.get("batch_no") or ""),),
+            ).fetchone()
+    return dict(r) if r else None
+
+
+def _shadow_dual_write(data: dict[str, Any], cool_no: str, reason: str, actor: str) -> None:
+    """测意图双写两轨影子票：intent 待升正 + archive 只读归档，同事务同生同灭。
+
+    同冷却同批的在途意图唯一（部分唯一索引），抢测第二路整体回滚 —— 只一路。
+    """
+    now = now_iso()
+    shadow_no = f"SHD-{cool_no or 'NONE'}-{data['batch_no']}"
+    cols = "(shadow_no, uni_no, batch_no, cool_no, rfv, track, status, reason, actor, created_at, updated_at)"
+    base = [shadow_no, data["uni_no"], data["batch_no"], cool_no, data["rfv"]]
+    with connect() as conn:
+        try:
+            conn.execute(
+                f"INSERT INTO shadow_uniformity {cols} VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                base + ["intent", "待升正", reason, actor, now, now],
+            )
+            conn.execute(
+                f"INSERT INTO shadow_uniformity {cols} VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                base + ["archive", "已归档", reason, actor, now, now],
+            )
+            conn.commit()
+        except sqlite3.IntegrityError:
+            conn.rollback()
+    audit("shadow_uniformity", 0, "intent", f"影子票双轨 {shadow_no}：{reason}", actor)
 
 
 def create_item(payload: dict[str, Any], actor: str) -> dict[str, Any]:
@@ -36,20 +85,102 @@ def create_item(payload: dict[str, Any], actor: str) -> dict[str, Any]:
     data["created_at"] = now_iso()
     data["updated_at"] = now_iso()
     data["actor"] = actor or data.get("actor") or "system"
+
+    cool = _resolve_cooling(data)
+    if cool is None:
+        reason = f"出模进度缺：批 {data['batch_no']} 无出模冷却记录，均匀写口关闭"
+        _shadow_dual_write(data, "", reason, data["actor"])
+        raise ValueError(reason)
+    if not is_cool_stable(str(cool.get("status"))):
+        reason = f"冷却未稳：{cool['cool_no']} 当前 {cool['status']}，均匀写口关闭"
+        _shadow_dual_write(data, str(cool["cool_no"]), reason, data["actor"])
+        # 未稳原因挂到出模详情（审计旁路），未稳态本身不清
+        audit("demold_cool", int(cool["id"]), "reject_uni", reason, data["actor"])
+        raise ValueError(reason)
+
+    # 已稳：正式主行 + 冷却挂靠边，同事务双写；同冷却只一路。
     cols = ['uni_no', 'batch_no', 'rfv', 'status', 'note', 'actor', 'created_at', 'updated_at']
     values = [data.get(c) for c in cols]
     ph = ", ".join("?" for _ in cols)
     with connect() as conn:
-        cur = conn.execute(
-            "INSERT INTO uniformity_check (" + ", ".join(cols) + ") VALUES (" + ph + ")",
-            values,
-        )
-        conn.commit()
-        item_id = int(cur.lastrowid)
-    audit("uniformity_check", item_id, "create", "均匀性测写入", actor)
+        try:
+            cur = conn.execute(
+                "INSERT INTO uniformity_check (" + ", ".join(cols) + ") VALUES (" + ph + ")",
+                values,
+            )
+            item_id = int(cur.lastrowid)
+            conn.execute(
+                "INSERT INTO uniformity_edge (uni_no, cool_no, batch_no, edge_state, note, actor, created_at, updated_at)"
+                " VALUES (?,?,?,?,?,?,?,?)",
+                (data["uni_no"], cool["cool_no"], data["batch_no"], '正式挂靠',
+                 f"冷却稳态 {cool['status']} 挂靠", data["actor"], now_iso(), now_iso()),
+            )
+            conn.commit()
+        except sqlite3.IntegrityError:
+            conn.rollback()
+            raise ValueError(f"同冷却 {cool['cool_no']} 已存在正式均匀挂靠：抢测只一路")
+    audit("uniformity_check", item_id, "create", "均匀性测写入（冷却已稳，主边双写）", actor)
     item = get_item(item_id)
     if not item:
         raise ValueError("写入后读取失败")
+    return item
+
+
+def list_shadows(batch_no: str = "") -> list[dict[str, Any]]:
+    """审计旁路账册：影子均匀票（两轨）。"""
+    with connect() as conn:
+        if batch_no:
+            rows = conn.execute(
+                "SELECT * FROM shadow_uniformity WHERE batch_no=? ORDER BY id DESC", (batch_no,)
+            ).fetchall()
+        else:
+            rows = conn.execute("SELECT * FROM shadow_uniformity ORDER BY id DESC LIMIT 500").fetchall()
+    return [dict(r) for r in rows]
+
+
+def promote_shadow(shadow_id: int, actor: str) -> dict[str, Any]:
+    """升正：冷却已稳后，待升正影子票转为正式主行+挂靠边，同事务三写。"""
+    with connect() as conn:
+        r = conn.execute("SELECT * FROM shadow_uniformity WHERE id=?", (shadow_id,)).fetchone()
+    if not r:
+        raise ValueError("影子票不存在")
+    sh = dict(r)
+    if sh["track"] != "intent" or sh["status"] != "待升正":
+        raise ValueError("影子票不在待升正态，不得升正")
+    with connect() as conn:
+        cool = conn.execute(
+            "SELECT * FROM demold_cool WHERE cool_no=? ORDER BY id DESC LIMIT 1", (sh["cool_no"],)
+        ).fetchone()
+    if not cool or not is_cool_stable(str(cool["status"])):
+        raise ValueError(f"冷却仍未稳：{sh['cool_no']}，不得升正")
+    now = now_iso()
+    with connect() as conn:
+        try:
+            cur = conn.execute(
+                "INSERT INTO uniformity_check (uni_no, batch_no, rfv, status, note, actor, created_at, updated_at)"
+                " VALUES (?,?,?,?,?,?,?,?)",
+                (sh["uni_no"], sh["batch_no"], sh["rfv"], '正式',
+                 f"影子票 {sh['shadow_no']} 升正", actor, now, now),
+            )
+            item_id = int(cur.lastrowid)
+            conn.execute(
+                "INSERT INTO uniformity_edge (uni_no, cool_no, batch_no, edge_state, note, actor, created_at, updated_at)"
+                " VALUES (?,?,?,?,?,?,?,?)",
+                (sh["uni_no"], sh["cool_no"], sh["batch_no"], '正式挂靠',
+                 f"升正挂靠 {sh['shadow_no']}", actor, now, now),
+            )
+            conn.execute(
+                "UPDATE shadow_uniformity SET status='已升正', updated_at=? WHERE id=?",
+                (now, shadow_id),
+            )
+            conn.commit()
+        except sqlite3.IntegrityError:
+            conn.rollback()
+            raise ValueError(f"同冷却 {sh['cool_no']} 已存在正式均匀挂靠：升正只一路")
+    audit("uniformity_check", item_id, "promote", f"影子票 {sh['shadow_no']} 升正入正式台账", actor)
+    item = get_item(item_id)
+    if not item:
+        raise ValueError("升正后读取失败")
     return item
 
 

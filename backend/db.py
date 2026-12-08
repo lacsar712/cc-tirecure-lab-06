@@ -97,6 +97,35 @@ CREATE TABLE IF NOT EXISTS cure_cert(
   created_at TEXT,
   updated_at TEXT
 );
+CREATE TABLE IF NOT EXISTS uniformity_edge(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  uni_no TEXT NOT NULL,
+  cool_no TEXT NOT NULL,
+  batch_no TEXT NOT NULL,
+  edge_state TEXT NOT NULL,
+  note TEXT,
+  actor TEXT,
+  created_at TEXT,
+  updated_at TEXT
+);
+CREATE TABLE IF NOT EXISTS shadow_uniformity(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  shadow_no TEXT NOT NULL,
+  uni_no TEXT NOT NULL,
+  batch_no TEXT NOT NULL,
+  cool_no TEXT NOT NULL,
+  rfv REAL NOT NULL,
+  track TEXT NOT NULL,
+  status TEXT NOT NULL,
+  reason TEXT,
+  actor TEXT,
+  created_at TEXT,
+  updated_at TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_uniformity_edge_cool ON uniformity_edge(cool_no);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_uniformity_edge_uni ON uniformity_edge(uni_no);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_shadow_pending_intent
+  ON shadow_uniformity(cool_no, batch_no) WHERE track='intent' AND status='待升正';
 CREATE TABLE IF NOT EXISTS users(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   username TEXT UNIQUE NOT NULL,
@@ -118,6 +147,7 @@ def connect() -> sqlite3.Connection:
     DATA.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA busy_timeout=5000")
     return conn
 
 
